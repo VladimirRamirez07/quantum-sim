@@ -360,7 +360,9 @@ export function mountApp(root: HTMLElement): void {
     root.querySelectorAll<HTMLElement>("[data-gate]").forEach((btn) => {
       btn.addEventListener("click", () => {
         const g = btn.dataset.gate as SingleId | TwoId;
-        state.armed = state.armed === g ? null : g;
+        // Clicking a gate always arms it (no toggle), so switching gates is
+        // predictable and a gate can never be left half-selected.
+        state.armed = g;
         state.pendingControl = null;
         render();
       });
@@ -378,6 +380,7 @@ export function mountApp(root: HTMLElement): void {
     if (clear) {
       clear.addEventListener("click", () => {
         state.ops = [];
+        state.armed = "H";
         state.pendingControl = null;
         render();
       });
