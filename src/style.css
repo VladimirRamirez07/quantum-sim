@@ -417,3 +417,86 @@ table.amps .phase-dot {
   border-radius: 3px;
   vertical-align: middle;
 }
+
+/* Bloch spheres */
+.bloch-row {
+  display: flex;
+  gap: 14px;
+  flex-wrap: wrap;
+}
+
+.bloch-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 10px 12px 12px;
+  background: var(--panel-2);
+  border: 1px solid var(--border-soft);
+  border-radius: var(--radius-sm);
+}
+
+.bloch-svg .bloch-outline {
+  fill: rgba(124, 147, 255, 0.05);
+  stroke: var(--border);
+  stroke-width: 1.5;
+}
+
+.bloch-svg .bloch-equator {
+  fill: none;
+  stroke: var(--border);
+  stroke-width: 1;
+  stroke-dasharray: 3 3;
+}
+
+.bloch-svg .bloch-axis {
+  stroke: var(--border);
+  stroke-width: 1;
+}
+
+.bloch-svg .bloch-pole {
+  fill: var(--muted);
+  font-family: var(--mono);
+  font-size: 10px;
+  text-anchor: middle;
+}
+
+.bloch-svg .bloch-vec {
+  stroke: var(--teal);
+  stroke-width: 2.5;
+  stroke-linecap: round;
+}
+
+.bloch-svg .bloch-tip {
+  fill: var(--teal);
+}
+
+.bloch-meta {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+}
+
+.bloch-meta .bloch-q {
+  font-family: var(--mono);
+  font-size: 13px;
+  color: var(--text);
+}
+
+.bloch-meta .bloch-s {
+  font-family: var(--mono);
+  font-size: 11.5px;
+  color: var(--muted);
+}
+
+.bloch-meta .bloch-s.on {
+  color: var(--teal);
+}
+
+.bloch-meta .bloch-sub {
+  font-size: 10px;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--faint);
+}
