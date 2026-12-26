@@ -8,7 +8,7 @@ libraries; the linear algebra is hand-written and unit-tested.
 Part of a computational-science series alongside a CPU ray tracer, a CHIP-8
 emulator and a 2D physics engine.
 
-![Circuit builder with a Bell state and Bloch spheres](docs/builder.png)
+![Circuit builder with live probabilities, amplitudes and Bloch spheres](docs/builder.png)
 
 ## Features
 
@@ -36,9 +36,9 @@ Interactive app:
 
 ## Gallery
 
-| Algorithms lab (Grover) |
-| --- |
-| ![Grover search amplifying the marked state](docs/algorithms.png) |
+| Grover's search | Deutsch-Jozsa |
+| --- | --- |
+| ![Grover amplifying the marked state](docs/algorithms.png) | ![Deutsch-Jozsa deciding constant vs balanced](docs/deutsch-jozsa.png) |
 
 ## Getting started
 
