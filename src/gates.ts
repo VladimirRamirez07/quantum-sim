@@ -15,6 +15,8 @@ export class Gate {
   constructor(
     readonly name: string,
     readonly matrix: Matrix2,
+    /** Angle parameters (radians) for parametric gates, used for QASM export. */
+    readonly params: readonly number[] = [],
   ) {}
 
   /** Identity. */
@@ -50,31 +52,30 @@ export class Gate {
 
   /** Phase shift by lambda: diag(1, e^{i*lambda}). */
   static phase(lambda: number): Gate {
-    return new Gate("P", [Complex.ONE, Complex.ZERO, Complex.ZERO, Complex.expI(lambda)]);
+    return new Gate("P", [Complex.ONE, Complex.ZERO, Complex.ZERO, Complex.expI(lambda)], [lambda]);
   }
 
   /** Rotation about the X axis by theta. */
   static rx(theta: number): Gate {
     const c = Complex.real(Math.cos(theta / 2));
     const s = new Complex(0, -Math.sin(theta / 2));
-    return new Gate("Rx", [c, s, s, c]);
+    return new Gate("Rx", [c, s, s, c], [theta]);
   }
 
   /** Rotation about the Y axis by theta. */
   static ry(theta: number): Gate {
     const c = Complex.real(Math.cos(theta / 2));
     const s = Complex.real(Math.sin(theta / 2));
-    return new Gate("Ry", [c, s.negate(), s, c]);
+    return new Gate("Ry", [c, s.negate(), s, c], [theta]);
   }
 
   /** Rotation about the Z axis by theta. */
   static rz(theta: number): Gate {
-    return new Gate("Rz", [
-      Complex.expI(-theta / 2),
-      Complex.ZERO,
-      Complex.ZERO,
-      Complex.expI(theta / 2),
-    ]);
+    return new Gate(
+      "Rz",
+      [Complex.expI(-theta / 2), Complex.ZERO, Complex.ZERO, Complex.expI(theta / 2)],
+      [theta],
+    );
   }
 }
 
