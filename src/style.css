@@ -214,6 +214,9 @@ button.btn.danger:hover {
   border: 1px solid var(--border);
   border-radius: var(--radius);
   padding: 16px;
+  /* Allow the panel to shrink below its content so a wide circuit scrolls
+     inside its own box instead of stretching the whole page. */
+  min-width: 0;
 }
 
 .panel h2 {
@@ -284,6 +287,7 @@ button.btn.danger:hover {
 .stage {
   display: grid;
   gap: 18px;
+  min-width: 0;
 }
 
 .circuit-wrap {
@@ -292,6 +296,10 @@ button.btn.danger:hover {
   background: var(--panel-2);
   border: 1px solid var(--border-soft);
   padding: 8px;
+  display: flex;
+  /* Center a narrow circuit; "safe" keeps a wide one from being clipped on the
+     left when it scrolls. */
+  justify-content: safe center;
 }
 
 .circuit-svg {
