@@ -6,8 +6,9 @@
  * probability chart and an amplitude table. The circuit itself is drawn as an SVG
  * diagram with qubit wires, gate boxes and control/target markers.
  */
+import { OracleKind, deutschJozsa, grover, groverOptimalIterations, qft } from "../algorithms";
 import { BlochVector, blochLength, blochVector, vonNeumannEntropy } from "../bloch";
-import { Circuit } from "../circuit";
+import { Circuit, Operation } from "../circuit";
 import { Gate } from "../gates";
 import { bitString } from "../measure";
 import { StateVector } from "../state";
@@ -37,11 +38,18 @@ const COLW = 52;
 const ROWH = 52;
 const TOPH = 26;
 
+type AlgoId = "grover" | "dj" | "qft";
+
 interface UiState {
+  view: "builder" | "algorithms";
   numQubits: number;
   ops: UiOp[];
   armed: SingleId | TwoId | null;
   pendingControl: number | null; // first qubit chosen for a two-qubit gate
+  algo: AlgoId;
+  algoQubits: number;
+  groverTarget: number;
+  djKind: OracleKind;
 }
 
 function svgEl(tag: string, attrs: Record<string, string | number>): SVGElement {
@@ -57,7 +65,17 @@ function isTwo(id: SingleId | TwoId): id is TwoId {
 }
 
 export function mountApp(root: HTMLElement): void {
-  const state: UiState = { numQubits: 2, ops: [], armed: "H", pendingControl: null };
+  const state: UiState = {
+    view: "builder",
+    numQubits: 2,
+    ops: [],
+    armed: "H",
+    pendingControl: null,
+    algo: "grover",
+    algoQubits: 3,
+    groverTarget: 5,
+    djKind: "balanced",
+  };
 
   function buildCircuit(): Circuit {
     const circuit = new Circuit(state.numQubits);
@@ -346,19 +364,117 @@ export function mountApp(root: HTMLElement): void {
     };
   }
 
-  function render(): void {
-    const result = buildCircuit().run();
-    const { probs, amps } = renderResults(result);
+  // Read-only renderer for an arbitrary circuit (used by the algorithms lab).
+  function renderGeneralCircuit(container: HTMLElement, circuit: Circuit): void {
+    const n = circuit.numQubits;
+    const ops = circuit.operations;
+    const ncols = Math.max(ops.length, 1);
+    const width = LABELW + PADX + ncols * COLW + PADX;
+    const height = TOPH + n * ROWH + 12;
+    const svg = svgEl("svg", { class: "circuit-svg", width, height, viewBox: `0 0 ${width} ${height}` });
 
-    root.innerHTML = `
-      <header class="app-header">
-        <div>
-          <h1><span>quantum</span>-sim</h1>
-          <p>Build a circuit and watch the state evolve. Simulated from scratch.</p>
-        </div>
-        <span class="tag">${state.numQubits} qubits &middot; depth ${buildCircuit().depth}</span>
-      </header>
+    for (let q = 0; q < n; q += 1) {
+      const y = wireY(q);
+      svg.appendChild(svgEl("line", { class: "wire", x1: LABELW, y1: y, x2: width - PADX, y2: y }));
+      const label = svgEl("text", { class: "qlabel", x: 10, y: y + 4 });
+      label.textContent = `q${q}`;
+      svg.appendChild(label);
+    }
 
+    ops.forEach((op: Operation, i) => {
+      const x = colX(i);
+      const box = (q: number, name: string): void => {
+        const y = wireY(q);
+        svg.appendChild(svgEl("rect", { class: "gate-box", x: x - 18, y: y - 18, width: 36, height: 36, rx: 7 }));
+        const text = svgEl("text", { class: "gate-text", x, y });
+        text.textContent = name;
+        svg.appendChild(text);
+      };
+      if (op.kind === "gate") {
+        box(op.target, op.gate.name);
+      } else if (op.kind === "swap") {
+        const ya = wireY(op.a);
+        const yb = wireY(op.b);
+        svg.appendChild(svgEl("line", { class: "link", x1: x, y1: ya, x2: x, y2: yb }));
+        for (const y of [ya, yb]) {
+          svg.appendChild(svgEl("line", { class: "mark", x1: x - 7, y1: y - 7, x2: x + 7, y2: y + 7 }));
+          svg.appendChild(svgEl("line", { class: "mark", x1: x - 7, y1: y + 7, x2: x + 7, y2: y - 7 }));
+        }
+      } else {
+        const qubits = [...op.controls, op.target];
+        const ys = qubits.map(wireY);
+        svg.appendChild(
+          svgEl("line", { class: "link", x1: x, y1: Math.min(...ys), x2: x, y2: Math.max(...ys) }),
+        );
+        for (const c of op.controls) {
+          svg.appendChild(svgEl("circle", { class: "dot", cx: x, cy: wireY(c), r: 5 }));
+        }
+        const ty = wireY(op.target);
+        if (op.gate.name === "X") {
+          svg.appendChild(svgEl("circle", { class: "open", cx: x, cy: ty, r: 11 }));
+          svg.appendChild(svgEl("line", { class: "mark", x1: x - 8, y1: ty, x2: x + 8, y2: ty }));
+          svg.appendChild(svgEl("line", { class: "mark", x1: x, y1: ty - 8, x2: x, y2: ty + 8 }));
+        } else {
+          box(op.target, op.gate.name);
+        }
+      }
+    });
+    container.innerHTML = "";
+    container.appendChild(svg);
+  }
+
+  function clampGroverTarget(): void {
+    const max = 2 ** state.algoQubits - 1;
+    state.groverTarget = Math.max(0, Math.min(max, state.groverTarget));
+  }
+
+  function buildAlgoCircuit(): Circuit {
+    if (state.algo === "grover") {
+      clampGroverTarget();
+      return grover(state.algoQubits, state.groverTarget);
+    }
+    if (state.algo === "dj") {
+      return deutschJozsa(state.algoQubits, state.djKind);
+    }
+    return qft(state.algoQubits);
+  }
+
+  function algoNote(circuit: Circuit, result: StateVector): string {
+    const probs = result.probabilities();
+    if (state.algo === "grover") {
+      const t = state.groverTarget;
+      const iters = groverOptimalIterations(state.algoQubits);
+      return `Target |${bitString(t, state.algoQubits)}&rang; measured with <b>${(probs[t] * 100).toFixed(
+        1,
+      )}%</b> probability after ${iters} iteration(s).`;
+    }
+    if (state.algo === "dj") {
+      const n = state.algoQubits;
+      let allZero = 0;
+      probs.forEach((p, i) => {
+        if (bitString(i, n + 1).slice(0, n) === "0".repeat(n)) {
+          allZero += p;
+        }
+      });
+      const verdict = allZero > 0.5 ? "constant" : "balanced";
+      return `Input register measured, verdict: <b>${verdict}</b> (actual oracle: ${state.djKind}).`;
+    }
+    const n = circuit.numQubits;
+    return `Uniform magnitude spectrum: all ${2 ** n} outcomes equally likely.`;
+  }
+
+  function algoLimits(): { min: number; max: number } {
+    if (state.algo === "grover") {
+      return { min: 2, max: 4 };
+    }
+    if (state.algo === "dj") {
+      return { min: 1, max: 3 };
+    }
+    return { min: 1, max: 4 };
+  }
+
+  function builderBody(probs: string, amps: string): string {
+    return `
       <div class="toolbar">
         <div class="group">
           <span class="label">Qubits</span>
@@ -402,14 +518,8 @@ export function mountApp(root: HTMLElement): void {
             <div class="circuit-wrap" id="circuit-wrap"></div>
           </div>
           <div class="results-grid">
-            <div class="panel">
-              <h2>Probabilities</h2>
-              ${probs}
-            </div>
-            <div class="panel">
-              <h2>Amplitudes</h2>
-              ${amps}
-            </div>
+            <div class="panel"><h2>Probabilities</h2>${probs}</div>
+            <div class="panel"><h2>Amplitudes</h2>${amps}</div>
           </div>
           <div class="panel">
             <h2>Qubit states &middot; Bloch spheres</h2>
@@ -418,44 +528,177 @@ export function mountApp(root: HTMLElement): void {
         </section>
       </div>
     `;
+  }
 
-    const wrap = root.querySelector<HTMLElement>("#circuit-wrap");
-    if (wrap) {
-      renderCircuit(wrap);
-    }
-    const blochRow = root.querySelector<HTMLElement>("#bloch-row");
-    if (blochRow) {
-      renderBloch(blochRow, result);
+  function algorithmsBody(): string {
+    const circuit = buildAlgoCircuit();
+    const result = circuit.run();
+    const { probs } = renderResults(result);
+    const limits = algoLimits();
+    const algos: [AlgoId, string][] = [
+      ["grover", "Grover"],
+      ["dj", "Deutsch-Jozsa"],
+      ["qft", "QFT"],
+    ];
+
+    let extra = "";
+    if (state.algo === "grover") {
+      extra = `
+        <div class="group">
+          <span class="label">Target</span>
+          <span class="stepper">
+            <button data-target="-1">&minus;</button>
+            <span class="value">|${bitString(state.groverTarget, state.algoQubits)}&rang;</span>
+            <button data-target="1">+</button>
+          </span>
+        </div>`;
+    } else if (state.algo === "dj") {
+      extra = `
+        <div class="group">
+          <span class="label">Oracle</span>
+          <button class="btn ghost${state.djKind === "constant" ? " active-tab" : ""}" data-djkind="constant">Constant</button>
+          <button class="btn ghost${state.djKind === "balanced" ? " active-tab" : ""}" data-djkind="balanced">Balanced</button>
+        </div>`;
     }
 
-    root.querySelectorAll<HTMLElement>("[data-gate]").forEach((btn) => {
+    return `
+      <div class="toolbar">
+        <div class="group">
+          <span class="label">Algorithm</span>
+          ${algos
+            .map(
+              ([id, name]) =>
+                `<button class="btn ghost${state.algo === id ? " active-tab" : ""}" data-algo="${id}">${name}</button>`,
+            )
+            .join("")}
+        </div>
+        <div class="group">
+          <span class="label">${state.algo === "dj" ? "Inputs" : "Qubits"}</span>
+          <span class="stepper">
+            <button data-algostep="-1">&minus;</button>
+            <span class="value">${state.algoQubits}</span>
+            <button data-algostep="1">+</button>
+          </span>
+        </div>
+        ${extra}
+        <div class="spacer"></div>
+        <span class="tag">${circuit.numQubits} qubits &middot; depth ${circuit.depth} &middot; ${circuit.size} gates</span>
+      </div>
+
+      <div class="stage">
+        <div class="panel">
+          <h2>Circuit &middot; range q0..q${limits.max}</h2>
+          <div class="circuit-wrap" id="algo-circuit"></div>
+        </div>
+        <div class="panel">
+          <h2>Outcome</h2>
+          <p class="algo-note">${algoNote(circuit, result)}</p>
+        </div>
+        <div class="panel"><h2>Probabilities</h2>${probs}</div>
+      </div>
+    `;
+  }
+
+  function render(): void {
+    const tabs = `
+      <header class="app-header">
+        <div>
+          <h1><span>quantum</span>-sim</h1>
+          <p>Build a circuit and watch the state evolve. Simulated from scratch.</p>
+        </div>
+        <div class="tabs">
+          <button class="tab${state.view === "builder" ? " on" : ""}" data-view="builder">Builder</button>
+          <button class="tab${state.view === "algorithms" ? " on" : ""}" data-view="algorithms">Algorithms</button>
+        </div>
+      </header>`;
+
+    let result: StateVector | null = null;
+    if (state.view === "builder") {
+      result = buildCircuit().run();
+      const { probs, amps } = renderResults(result);
+      root.innerHTML = tabs + builderBody(probs, amps);
+    } else {
+      root.innerHTML = tabs + algorithmsBody();
+    }
+
+    // tab switching (both views)
+    root.querySelectorAll<HTMLElement>("[data-view]").forEach((btn) => {
       btn.addEventListener("click", () => {
-        const g = btn.dataset.gate as SingleId | TwoId;
-        // Clicking a gate always arms it (no toggle), so switching gates is
-        // predictable and a gate can never be left half-selected.
-        state.armed = g;
-        state.pendingControl = null;
+        state.view = btn.dataset.view as "builder" | "algorithms";
         render();
       });
     });
-    root.querySelectorAll<HTMLElement>("[data-qubit]").forEach((btn) => {
-      btn.addEventListener("click", () => pickQubit(Number(btn.dataset.qubit)));
-    });
-    root.querySelectorAll<HTMLElement>("[data-step]").forEach((btn) => {
-      btn.addEventListener("click", () => setQubits(state.numQubits + Number(btn.dataset.step)));
-    });
-    root.querySelectorAll<HTMLElement>("[data-preset]").forEach((btn) => {
-      btn.addEventListener("click", () => loadPreset(btn.dataset.preset as "bell" | "ghz"));
-    });
-    const clear = root.querySelector<HTMLElement>('[data-action="clear"]');
-    if (clear) {
-      clear.addEventListener("click", () => {
+
+    if (state.view === "builder" && result) {
+      const wrap = root.querySelector<HTMLElement>("#circuit-wrap");
+      if (wrap) {
+        renderCircuit(wrap);
+      }
+      const blochRow = root.querySelector<HTMLElement>("#bloch-row");
+      if (blochRow) {
+        renderBloch(blochRow, result);
+      }
+      root.querySelectorAll<HTMLElement>("[data-gate]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          state.armed = btn.dataset.gate as SingleId | TwoId;
+          state.pendingControl = null;
+          render();
+        });
+      });
+      root.querySelectorAll<HTMLElement>("[data-qubit]").forEach((btn) => {
+        btn.addEventListener("click", () => pickQubit(Number(btn.dataset.qubit)));
+      });
+      root.querySelectorAll<HTMLElement>("[data-step]").forEach((btn) => {
+        btn.addEventListener("click", () => setQubits(state.numQubits + Number(btn.dataset.step)));
+      });
+      root.querySelectorAll<HTMLElement>("[data-preset]").forEach((btn) => {
+        btn.addEventListener("click", () => loadPreset(btn.dataset.preset as "bell" | "ghz"));
+      });
+      const clear = root.querySelector<HTMLElement>('[data-action="clear"]');
+      clear?.addEventListener("click", () => {
         state.ops = [];
         state.armed = "H";
         state.pendingControl = null;
         render();
       });
+      return;
     }
+
+    // algorithms view
+    const algoCircuit = root.querySelector<HTMLElement>("#algo-circuit");
+    if (algoCircuit) {
+      renderGeneralCircuit(algoCircuit, buildAlgoCircuit());
+    }
+    root.querySelectorAll<HTMLElement>("[data-algo]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        state.algo = btn.dataset.algo as AlgoId;
+        const { min, max } = algoLimits();
+        state.algoQubits = Math.max(min, Math.min(max, state.algoQubits));
+        clampGroverTarget();
+        render();
+      });
+    });
+    root.querySelectorAll<HTMLElement>("[data-algostep]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const { min, max } = algoLimits();
+        state.algoQubits = Math.max(min, Math.min(max, state.algoQubits + Number(btn.dataset.algostep)));
+        clampGroverTarget();
+        render();
+      });
+    });
+    root.querySelectorAll<HTMLElement>("[data-target]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        state.groverTarget += Number(btn.dataset.target);
+        clampGroverTarget();
+        render();
+      });
+    });
+    root.querySelectorAll<HTMLElement>("[data-djkind]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        state.djKind = btn.dataset.djkind as OracleKind;
+        render();
+      });
+    });
   }
 
   render();
