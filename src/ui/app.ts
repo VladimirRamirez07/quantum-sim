@@ -6,6 +6,7 @@
  * probability chart and an amplitude table. The circuit itself is drawn as an SVG
  * diagram with qubit wires, gate boxes and control/target markers.
  */
+import { BlochVector, blochLength, blochVector, vonNeumannEntropy } from "../bloch";
 import { Circuit } from "../circuit";
 import { Gate } from "../gates";
 import { bitString } from "../measure";
@@ -243,6 +244,68 @@ export function mountApp(root: HTMLElement): void {
     container.appendChild(svg);
   }
 
+  // Parallel projection of a Bloch (x, y, z) point onto the 2D card.
+  function projectBloch(v: BlochVector, cx: number, cy: number, r: number): [number, number] {
+    const px = v.x - 0.5 * v.y;
+    const py = v.z - 0.35 * v.y;
+    return [cx + r * px, cy - r * py];
+  }
+
+  function blochSphere(qubit: number, result: StateVector): SVGElement {
+    const size = 128;
+    const cx = size / 2;
+    const cy = size / 2;
+    const r = 46;
+    const svg = svgEl("svg", { class: "bloch-svg", width: size, height: size, viewBox: `0 0 ${size} ${size}` });
+
+    svg.appendChild(svgEl("circle", { class: "bloch-outline", cx, cy, r }));
+    svg.appendChild(svgEl("ellipse", { class: "bloch-equator", cx, cy, rx: r, ry: r * 0.35 }));
+
+    // Axes
+    const [xl, yl] = projectBloch({ x: 1, y: 0, z: 0 }, cx, cy, r);
+    const [xr, yr] = projectBloch({ x: -1, y: 0, z: 0 }, cx, cy, r);
+    svg.appendChild(svgEl("line", { class: "bloch-axis", x1: xr, y1: yr, x2: xl, y2: yl }));
+    const [yax, yay] = projectBloch({ x: 0, y: 1, z: 0 }, cx, cy, r);
+    const [ybx, yby] = projectBloch({ x: 0, y: -1, z: 0 }, cx, cy, r);
+    svg.appendChild(svgEl("line", { class: "bloch-axis", x1: yax, y1: yay, x2: ybx, y2: yby }));
+    svg.appendChild(svgEl("line", { class: "bloch-axis", x1: cx, y1: cy - r, x2: cx, y2: cy + r }));
+
+    const top = svgEl("text", { class: "bloch-pole", x: cx + 4, y: cy - r - 2 });
+    top.textContent = "|0\u27e9";
+    svg.appendChild(top);
+    const bottom = svgEl("text", { class: "bloch-pole", x: cx + 4, y: cy + r + 11 });
+    bottom.textContent = "|1\u27e9";
+    svg.appendChild(bottom);
+
+    // Bloch vector
+    const v = blochVector(result, qubit);
+    const [vx, vy] = projectBloch(v, cx, cy, r);
+    svg.appendChild(svgEl("line", { class: "bloch-vec", x1: cx, y1: cy, x2: vx, y2: vy }));
+    svg.appendChild(svgEl("circle", { class: "bloch-tip", cx: vx, cy: vy, r: 4 }));
+    return svg;
+  }
+
+  function renderBloch(container: HTMLElement, result: StateVector): void {
+    container.innerHTML = "";
+    for (let q = 0; q < state.numQubits; q += 1) {
+      const entropy = vonNeumannEntropy(result, q);
+      const purity = blochLength(blochVector(result, q));
+      const card = document.createElement("div");
+      card.className = "bloch-card";
+      card.appendChild(blochSphere(q, result));
+      const label = document.createElement("div");
+      label.className = "bloch-meta";
+      const entangled = entropy > 0.01;
+      label.innerHTML = `<span class="bloch-q">q${q}</span><span class="bloch-s${
+        entangled ? " on" : ""
+      }">S = ${entropy.toFixed(2)} bits</span><span class="bloch-sub">${
+        entangled ? "entangled" : purity > 0.999 ? "pure" : "mixed"
+      }</span>`;
+      card.appendChild(label);
+      container.appendChild(card);
+    }
+  }
+
   function phaseColor(phase: number): string {
     const hue = ((phase / Math.PI) * 180 + 360) % 360;
     return `hsl(${hue.toFixed(0)}, 70%, 62%)`;
@@ -348,6 +411,10 @@ export function mountApp(root: HTMLElement): void {
               ${amps}
             </div>
           </div>
+          <div class="panel">
+            <h2>Qubit states &middot; Bloch spheres</h2>
+            <div class="bloch-row" id="bloch-row"></div>
+          </div>
         </section>
       </div>
     `;
@@ -355,6 +422,10 @@ export function mountApp(root: HTMLElement): void {
     const wrap = root.querySelector<HTMLElement>("#circuit-wrap");
     if (wrap) {
       renderCircuit(wrap);
+    }
+    const blochRow = root.querySelector<HTMLElement>("#bloch-row");
+    if (blochRow) {
+      renderBloch(blochRow, result);
     }
 
     root.querySelectorAll<HTMLElement>("[data-gate]").forEach((btn) => {
