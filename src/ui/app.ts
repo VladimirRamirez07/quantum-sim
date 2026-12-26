@@ -534,7 +534,6 @@ export function mountApp(root: HTMLElement): void {
     const circuit = buildAlgoCircuit();
     const result = circuit.run();
     const { probs } = renderResults(result);
-    const limits = algoLimits();
     const algos: [AlgoId, string][] = [
       ["grover", "Grover"],
       ["dj", "Deutsch-Jozsa"],
@@ -587,7 +586,7 @@ export function mountApp(root: HTMLElement): void {
 
       <div class="stage">
         <div class="panel">
-          <h2>Circuit &middot; range q0..q${limits.max}</h2>
+          <h2>Circuit</h2>
           <div class="circuit-wrap" id="algo-circuit"></div>
         </div>
         <div class="panel">
